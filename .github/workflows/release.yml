@@ -1,0 +1,59 @@
+name: Weekly EPUB Release
+
+on:
+  schedule:
+    - cron: "0 2 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ebook-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Pandoc
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pandoc
+
+      - name: Build EPUB
+        id: build
+        shell: bash
+        run: |
+          release_date="$(date -u +%F)"
+          tag="ebook-${release_date}"
+          python3 scripts/build_epub.py \
+            --repo "$GITHUB_WORKSPACE" \
+            --output "$GITHUB_WORKSPACE/dist" \
+            --tag "$tag" \
+            --date "$release_date"
+          printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+          printf 'date=%s\n' "$release_date" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.build.outputs.tag }}
+        shell: bash
+        run: |
+          epub="dist/android-internals-wiki-${TAG}.epub"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" \
+              --title "Android Internals EPUB ${TAG#ebook-}" \
+              --notes-file dist/RELEASE_NOTES.md
+            gh release upload "$TAG" "$epub" --clobber
+          else
+            gh release create "$TAG" \
+              --title "Android Internals EPUB ${TAG#ebook-}" \
+              --notes-file dist/RELEASE_NOTES.md \
+              "$epub"
+          fi
